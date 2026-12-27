@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { loadState, persistState, emptyState } from "../lib/storage";
 import { classifyExercise, generatePlanFromContext, suggestAlternatives } from "../lib/claude";
+import { garminTest } from "../lib/garmin";
 import { estimateMacros, macroInputFrom } from "../lib/nutrition";
 import { planStatus, currentPhaseIndex } from "../lib/planStatus";
 import {
@@ -828,6 +829,8 @@ function RegistroTab({ selectedDate, setSelectedDate, day, updateDay, onClassify
         </div>
       </section>
 
+      <GarminTestCard />
+
       <SaveBar
         status={saveStatus} onSave={onSave}
         warning={exerciseList.length > 0
@@ -917,6 +920,77 @@ function FichaDoDia({ sessoes, treinoSel, sessao, suggested, phaseIdx, fase, exp
         <button onClick={onGoToPlan} style={{ ...linkBtn, color: COLORS.textMid }}>Ver ficha completa</button>
       </div>
     </div>
+  );
+}
+
+// Teste de conexão com a Garmin Connect Personal API (somente leitura; a chave fica no Netlify).
+function GarminTestCard() {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [list, setList] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  const run = async (label, payload, onOk) => {
+    setBusy(label); setError(""); setCopied(false);
+    try { onOk(await garminTest(payload)); } catch (e) { setError(e.message || String(e)); } finally { setBusy(""); }
+  };
+  const shown = detail || list;
+  const jsonText = shown ? JSON.stringify(shown, null, 2) : "";
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(jsonText); setCopied(true); } catch (e) { setCopied(false); }
+  };
+  const mins = (s) => (s == null ? "—" : `${Math.round(s / 60)} min`);
+
+  return (
+    <details style={{ border: `1px solid ${COLORS.line}`, borderRadius: 4, background: COLORS.surface }}>
+      <summary style={{ cursor: "pointer", padding: "11px 14px", fontSize: 13.5, fontWeight: 600, fontFamily: "'Space Grotesk', sans-serif" }}>
+        Garmin (teste de conexão) <span style={{ fontWeight: 400, color: COLORS.textFaint, fontSize: 12 }}>— só leitura</span>
+      </summary>
+      <div style={{ padding: "4px 14px 14px", display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ fontSize: 12.5, color: COLORS.textMid, lineHeight: 1.5 }}>
+          Busca os últimos treinos da sua conta Garmin Connect para ver quais dados chegam. Nada é salvo no diário.
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <PrimaryButton onClick={() => run("list", { limit: 5 }, (d) => { setList(d); setDetail(null); })} disabled={!!busy}>
+            {busy === "list" ? <Loader2 size={15} style={{ animation: "spin 1s linear infinite" }} /> : <RefreshCw size={15} />} Buscar últimos treinos
+          </PrimaryButton>
+        </div>
+        {error && <div role="alert" style={{ fontSize: 12.5, color: COLORS.red, background: COLORS.redSoft, border: `1px solid ${COLORS.red}`, borderRadius: 4, padding: "8px 10px", lineHeight: 1.45 }}>{error}</div>}
+        {list && list.resumo && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {list.resumo.length === 0 && <div style={{ fontSize: 12.5, color: COLORS.textMid }}>Conexão ok, mas nenhuma atividade retornada. Confira se o relógio já sincronizou com o Garmin Connect.</div>}
+            {list.resumo.map((a, i) => a && (
+              <div key={a.id ?? i} style={{ display: "flex", alignItems: "center", gap: 10, background: COLORS.bg, border: `1px solid ${COLORS.line}`, borderRadius: 4, padding: "8px 10px" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis" }}>{a.nome || a.tipo || "Atividade"}</div>
+                  <div style={{ fontSize: 11.5, color: COLORS.textMid }}>
+                    {a.tipo || "—"} · {a.inicio || "—"} · {mins(a.duracao_s)}{a.fc_media ? ` · FC ${Math.round(a.fc_media)}` : ""}{a.calorias ? ` · ${Math.round(a.calorias)} kcal` : ""}
+                  </div>
+                </div>
+                <GhostButton onClick={() => run("det" + a.id, { activityId: a.id }, setDetail)}>
+                  {busy === "det" + a.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : null} Detalhe
+                </GhostButton>
+              </div>
+            ))}
+          </div>
+        )}
+        {detail && detail.modo === "detalhe" && (
+          <div style={{ fontSize: 12.5, color: COLORS.textMid, lineHeight: 1.5 }}>
+            Detalhe da atividade: HTTP {detail.detail?.status} · Séries da musculação: HTTP {detail.exerciseSets?.status}
+          </div>
+        )}
+        {shown && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <GhostButton onClick={copy}>{copied ? "Copiado" : "Copiar resultado (JSON)"}</GhostButton>
+              <span style={{ fontSize: 11.5, color: COLORS.textFaint }}>Contém só dados dos seus treinos; a chave nunca aparece.</span>
+            </div>
+            <textarea readOnly value={jsonText} style={{ width: "100%", boxSizing: "border-box", height: 130, background: COLORS.bg, color: COLORS.textMid, border: `1px solid ${COLORS.line}`, borderRadius: 4, fontFamily: "monospace", fontSize: 11 }} />
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
