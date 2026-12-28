@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node tests/nutrition.test.mjs && node tests/planStatus.test.mjs && node tests/analytics.test.mjs && node tests/background.test.mjs && node tests/registroDraft.test.mjs && node tests/garmin.test.mjs"
+    "test": "node tests/nutrition.test.mjs && node tests/planStatus.test.mjs && node tests/analytics.test.mjs && node tests/background.test.mjs && node tests/registroDraft.test.mjs && node tests/garminImport.test.mjs && node tests/garmin.test.mjs"
   },
   "dependencies": {
+    "@garmin/fitsdk": "^21.223.0",
     "@supabase/supabase-js": "^2.45.4",
+    "fflate": "^0.8.4",
     "jspdf": "^2.5.2",
     "lucide-react": "^0.445.0",
     "react": "^18.3.1",

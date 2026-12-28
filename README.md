@@ -160,3 +160,10 @@ Garmin Connect para mostrar quais dados chegam. É somente leitura e não grava 
 A chave nunca vai para o navegador: a function `garmin-test` troca a chave por um token de 24 h no servidor,
 usa a mesma autenticação e a mesma lista `ALLOWED_EMAILS` das outras functions e nunca devolve a chave.
 Uso pessoal e não comercial, conforme os termos da Garmin.
+
+### Importar do Garmin (aba Registro)
+
+O botão **Importar do Garmin** busca os 30 treinos mais recentes e mostra os do dia selecionado. Ao tocar em **Usar**,
+duração, FC média, FC máxima e calorias (e, na corrida/caminhada, o pace) vão para o rascunho do Registro; você confere,
+completa e salva. Nada é salvo sozinho. No cartão de teste, o botão **FIT** lê o arquivo .FIT do treino para mostrar
+se o relógio gravou séries e repetições da musculação.

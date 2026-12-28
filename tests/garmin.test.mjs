@@ -1,4 +1,6 @@
 import http from "node:http";
+import { zipSync } from "fflate";
+import { buildSampleFit } from "./garminFit.test.mjs";
 import assert from "node:assert/strict";
 import { isPathAllowed, obtainToken, garminGet, summarizeActivity, GARMIN_HOST, GARMIN_TOKEN_PATH } from "../netlify/lib/garmin.js";
 
@@ -79,7 +81,10 @@ globalThis.fetch = async (url, opts) => {
     if (u.endsWith(GARMIN_TOKEN_PATH)) return new Response(garminTokenStatus === 200 ? "TOKEN123" : "no", { status: garminTokenStatus });
     if (u.includes("/activitylist-service/")) return new Response(JSON.stringify([{ activityId: 77, activityName: "Musculação", activityType: { typeKey: "strength_training" }, duration: 3000, averageHR: 105 }]), { status: 200 });
     if (u.endsWith("/exerciseSets")) return new Response(JSON.stringify({ exerciseSets: [{ sets: 3 }] }), { status: 200 });
-    if (u.includes("/activity-service/activity/77")) return new Response(JSON.stringify({ activityId: 77 }), { status: 200 });
+    if (u.includes("/activity-service/activity/77")) return new Response(JSON.stringify({ activityId: 77, activityUUID: { uuid: "x" }, userProfileId: 5, summaryDTO: { calories: 218 }, metadataDTO: { manufacturer: "GARMIN", userInfoDto: { fullname: "Fulano de Tal", profileImageUrlLarge: "https://x/y.jpg" } } }), { status: 200 });
+    if (u.endsWith("/download-service/files/activity/77")) return new Response(zipSync({ "77_ACTIVITY.fit": buildSampleFit() }), { status: 200, headers: { "content-type": "application/zip" } });
+    if (u.endsWith("/download-service/files/activity/88")) return new Response("nope", { status: 404 });
+    if (u.endsWith("/download-service/files/activity/99")) return new Response(zipSync({ "a.txt": new Uint8Array([1, 2, 3]) }), { status: 200 });
     return new Response("{}", { status: 404 });
   }
   return realFetch(url, opts);
@@ -104,13 +109,40 @@ assert.ok(garminCalls.some((c) => c.url.includes("limit=3") && c.auth === "Beare
 assert.ok(!out.body.includes("chave-secreta-123") && !out.body.includes("TOKEN123"), "não pode vazar chave nem token");
 
 out = await post("good", { limit: 999 });
-assert.ok(garminCalls.some((c) => c.url.includes("limit=10")), "limite máximo 10");
+assert.ok(garminCalls.some((c) => c.url.includes("limit=30")), "limite máximo 30");
 
 out = await post("good", { activityId: "77" });
 body = JSON.parse(out.body);
 assert.equal(body.modo, "detalhe");
 assert.equal(body.exerciseSets.status, 200);
 assert.equal((await post("good", { activityId: "77; drop" })).statusCode, 400);
+// o detalhe não devolve nome, foto nem ids de perfil
+assert.ok(!out.body.includes("Fulano") && !out.body.includes("profileImage") && !out.body.includes("userProfileId") && !out.body.includes("uuid"));
+assert.ok(out.body.includes('"calories":218'));
+
+// arquivo FIT
+out = await post("good", { fitActivityId: "77" });
+body = JSON.parse(out.body);
+assert.equal(body.modo, "fit");
+assert.equal(body.fit.valido, true);
+assert.equal(body.fit.totalSeries, 2);
+assert.equal(body.fit.series[0].repeticoes, 12);
+assert.equal(body.fit.sessao.fc_media, 111);
+assert.ok(garminCalls.some((c) => c.url.endsWith("/download-service/files/activity/77") && c.auth === "Bearer TOKEN123"));
+out = await post("good", { fitActivityId: "88" });
+body = JSON.parse(out.body);
+assert.equal(body.ok, false);
+assert.equal(body.status, 404);
+out = await post("good", { fitActivityId: "99" });
+assert.equal(JSON.parse(out.body).fit.valido, false);
+assert.equal((await post("good", { fitActivityId: "1/../2" })).statusCode, 400);
+
+// lista compacta (usada pelo botão Importar) não traz o JSON bruto
+out = await post("good", { limit: 20, compact: true });
+body = JSON.parse(out.body);
+assert.equal(body.total, 1);
+assert.equal("bruto" in body, false);
+assert.ok(garminCalls.some((c) => c.url.includes("limit=20")));
 
 out = await post("good", { path: "/hrv-service/hrv/2026-12-27" });
 assert.equal(JSON.parse(out.body).modo, "path");

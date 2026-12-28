@@ -64,6 +64,33 @@ export async function garminGet(token, path, { fetchImpl = fetch, timeoutMs = 80
   return { status: response.status, ok: response.ok, truncated, body };
 }
 
+/** GET binário (arquivo .FIT em .zip). Devolve { status, ok, bytes, contentType }. */
+export async function garminGetBinary(token, path, { fetchImpl = fetch, timeoutMs = 9000, maxBytes = 8 * 1024 * 1024 } = {}) {
+  const response = await fetchImpl(GARMIN_HOST + path, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const buf = new Uint8Array(await response.arrayBuffer().catch(() => new ArrayBuffer(0)));
+  return {
+    status: response.status,
+    ok: response.ok,
+    contentType: response.headers?.get?.("content-type") || null,
+    bytes: buf.length > maxBytes ? buf.slice(0, 0) : buf,
+    tooBig: buf.length > maxBytes,
+    size: buf.length,
+  };
+}
+
+/** Tira dados pessoais (nome, foto, ids de perfil) antes de devolver um detalhe ao navegador. */
+export function redactActivity(body) {
+  if (!body || typeof body !== "object") return body;
+  const out = JSON.parse(JSON.stringify(body));
+  delete out.userProfileId;
+  delete out.activityUUID;
+  if (out.metadataDTO && typeof out.metadataDTO === "object") delete out.metadataDTO.userInfoDto;
+  return out;
+}
+
 /** Resumo compacto de uma atividade (os nomes dos campos seguem o formato do Garmin Connect). */
 export function summarizeActivity(a) {
   if (!a || typeof a !== "object") return null;

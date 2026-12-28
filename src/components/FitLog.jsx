@@ -11,6 +11,7 @@ import {
 import { loadState, persistState, emptyState } from "../lib/storage";
 import { classifyExercise, generatePlanFromContext, suggestAlternatives } from "../lib/claude";
 import { garminTest } from "../lib/garmin";
+import { activitiesOnDate, garminToFields, describeActivity } from "../lib/garminImport";
 import { estimateMacros, macroInputFrom } from "../lib/nutrition";
 import { planStatus, currentPhaseIndex } from "../lib/planStatus";
 import {
@@ -664,6 +665,24 @@ function RegistroTab({ selectedDate, setSelectedDate, day, updateDay, onClassify
   };
   const removeCardioSession = (id) => updateDay({ cardioWorkouts: (day.cardioWorkouts || []).filter((c) => c.id !== id) });
 
+  // Preenche o rascunho com os dados do Garmin (só campos que vieram; nada é salvo sozinho).
+  const applyGarmin = (a) => {
+    const g = garminToFields(a);
+    if (!g) return "";
+    const f = g.fields;
+    const keep = (novo, antigo) => (novo !== "" && novo != null ? novo : antigo);
+    if (g.kind === "forca") {
+      updateRegistro(({ draft: d }) => ({
+        draft: { ...d, sessionDraft: { ...d.sessionDraft, duracao: keep(f.duracao, d.sessionDraft.duracao), hr_avg: keep(f.hr_avg, d.sessionDraft.hr_avg), hr_max: keep(f.hr_max, d.sessionDraft.hr_max), calorias: keep(f.calorias, d.sessionDraft.calorias) } },
+      }));
+      return "Treino de força: duração, FC e calorias preenchidos. Adicione os exercícios, confira o RPE e toque em \"Salvar sessão\".";
+    }
+    updateRegistro(({ draft: d }) => ({
+      draft: { ...d, cardioDraft: { ...d.cardioDraft, tipo: f.tipo, duracao: keep(f.duracao, d.cardioDraft.duracao), hr_avg: keep(f.hr_avg, d.cardioDraft.hr_avg), hr_max: keep(f.hr_max, d.cardioDraft.hr_max), pace: keep(f.pace, d.cardioDraft.pace), calorias: keep(f.calorias, d.cardioDraft.calorias) } },
+    }));
+    return "Cardio preenchido. Confira o tipo e o RPE e toque em \"Salvar\" no treino cardiovascular.";
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 26, maxWidth: 680 }}>
       <datalist id="exercicios-comuns">{EXERCICIOS_COMUNS.map((e) => <option key={e} value={e} />)}</datalist>
@@ -673,6 +692,8 @@ function RegistroTab({ selectedDate, setSelectedDate, day, updateDay, onClassify
         <TextInput type="date" value={selectedDate} max={todayISO()} onChange={(e) => setSelectedDate(e.target.value)} style={{ width: 170 }} />
         <span style={{ fontSize: 12.5, color: COLORS.textMid }}>Selecione o dia para registrar ou editar</span>
       </div>
+
+      <GarminImport selectedDate={selectedDate} onApply={applyGarmin} />
 
       <section style={{ borderTop: `1px solid ${COLORS.line}`, paddingTop: 16 }}>
         <SectionTitle icon={LineChartIcon} title="Composição corporal" />
@@ -923,6 +944,54 @@ function FichaDoDia({ sessoes, treinoSel, sessao, suggested, phaseIdx, fase, exp
   );
 }
 
+// Importa duração, FC e calorias dos treinos do relógio (Garmin Connect) para o rascunho do dia.
+function GarminImport({ selectedDate, onApply }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [items, setItems] = useState(null); // null = ainda não buscou
+  const [note, setNote] = useState("");
+
+  const load = async () => {
+    if (busy) return;
+    setBusy(true); setError(""); setNote("");
+    try {
+      const d = await garminTest({ limit: 30, compact: true });
+      setItems(d.resumo || []);
+    } catch (e) { setError(e.message || String(e)); } finally { setBusy(false); }
+  };
+  const doDia = items ? activitiesOnDate(items, selectedDate) : [];
+  const rotulo = (a) => (a.tipo === "strength_training" ? "Força" : a.nome || "Cardio");
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <GhostButton onClick={load}>
+          {busy ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : <Download size={14} />} Importar do Garmin
+        </GhostButton>
+        <span style={{ fontSize: 12.5, color: COLORS.textMid }}>Traz duração, FC e calorias do relógio para o dia selecionado.</span>
+      </div>
+      {error && <div role="alert" style={{ fontSize: 12.5, color: COLORS.red, background: COLORS.redSoft, border: `1px solid ${COLORS.red}`, borderRadius: 4, padding: "8px 10px", lineHeight: 1.45 }}>{error}</div>}
+      {items && doDia.length === 0 && !error && (
+        <div style={{ fontSize: 12.5, color: COLORS.textMid, lineHeight: 1.5 }}>
+          Nenhum treino do Garmin em {fmtDate(selectedDate)} entre os 30 mais recentes. Se o relógio acabou de treinar, abra o app Garmin Connect para sincronizar e tente de novo.
+        </div>
+      )}
+      {doDia.map((a, i) => (
+        <div key={a.id ?? i} style={{ display: "flex", alignItems: "center", gap: 10, background: COLORS.surface, border: `1px solid ${COLORS.line}`, borderRadius: 4, padding: "8px 10px" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13.5 }}>{rotulo(a)}</div>
+            <div style={{ fontSize: 11.5, color: COLORS.textMid }}>
+              {describeActivity(a)}{a.series_total ? ` · ${a.series_total} séries` : ""}{a.repeticoes_total ? ` · ${a.repeticoes_total} reps` : ""}
+            </div>
+          </div>
+          <GhostButton onClick={() => setNote(onApply(a) || "")}>Usar</GhostButton>
+        </div>
+      ))}
+      {note && <div role="status" style={{ fontSize: 12.5, color: COLORS.teal, lineHeight: 1.5 }}>{note}</div>}
+    </div>
+  );
+}
+
 // Teste de conexão com a Garmin Connect Personal API (somente leitura; a chave fica no Netlify).
 function GarminTestCard() {
   const [busy, setBusy] = useState("");
@@ -968,9 +1037,14 @@ function GarminTestCard() {
                     {a.tipo || "—"} · {a.inicio || "—"} · {mins(a.duracao_s)}{a.fc_media ? ` · FC ${Math.round(a.fc_media)}` : ""}{a.calorias ? ` · ${Math.round(a.calorias)} kcal` : ""}
                   </div>
                 </div>
-                <GhostButton onClick={() => run("det" + a.id, { activityId: a.id }, setDetail)}>
-                  {busy === "det" + a.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : null} Detalhe
-                </GhostButton>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <GhostButton onClick={() => run("det" + a.id, { activityId: a.id }, setDetail)}>
+                    {busy === "det" + a.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : null} Detalhe
+                  </GhostButton>
+                  <GhostButton onClick={() => run("fit" + a.id, { fitActivityId: a.id }, setDetail)}>
+                    {busy === "fit" + a.id ? <Loader2 size={14} style={{ animation: "spin 1s linear infinite" }} /> : null} FIT
+                  </GhostButton>
+                </div>
               </div>
             ))}
           </div>
@@ -978,6 +1052,16 @@ function GarminTestCard() {
         {detail && detail.modo === "detalhe" && (
           <div style={{ fontSize: 12.5, color: COLORS.textMid, lineHeight: 1.5 }}>
             Detalhe da atividade: HTTP {detail.detail?.status} · Séries da musculação: HTTP {detail.exerciseSets?.status}
+          </div>
+        )}
+        {detail && detail.modo === "fit" && (
+          <div style={{ fontSize: 12.5, color: COLORS.textMid, lineHeight: 1.5 }}>
+            Arquivo FIT: HTTP {detail.status}
+            {detail.ok
+              ? (detail.fit?.valido
+                ? ` · ${detail.fit.totalSeries} séries ativas · ${Object.keys(detail.fit.tiposDeMensagem || {}).length} tipos de dado`
+                : ` · ${detail.fit?.erro || "arquivo ilegível"}`)
+              : ` · ${detail.aviso || "não entregue"}`}
           </div>
         )}
         {shown && (
